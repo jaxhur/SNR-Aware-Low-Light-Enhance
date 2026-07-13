@@ -6,6 +6,9 @@
 conda create -n snr_llie python=3.6 -y
 conda activate snr_llie
 pip install -r requirements.txt
+
+pip install -U gdown
+apt install -y unzip
 ```
 
 2、下载数据：
@@ -13,6 +16,16 @@ pip install -r requirements.txt
 - 根据当前的数据集目录，修改一下对应的yml
 
 ```
+cd ./data
+# LOL-v1
+gdown "https://drive.google.com/uc?id=1mAN3ll5wWwt1Xz0C7uio31-NJu-50S8Z"
+# LOL-v2重命名
+gdown "https://drive.google.com/uc?id=1L0UnJg6gZ4Eb7It2EuNxP0L3lQNmKMaP"
+
+# 
+unzip LOL-v1.zip -d LOL-v1
+unzip LOL-v2-renamed.zip -d LOL-v2
+
 data/LOL-v1/our485/low
 data/LOL-v1/our485/high
 data/LOL-v1/eval15/low
@@ -44,6 +57,12 @@ python train.py -opt options/train/LOLv2_real.yml --launcher none
 ```
 experiments/<实验名>/training_state/<iter>.state
 experiments/<实验名>/models/<iter>_G.pth
+
+models/<iter>_G.pth              # 每 5000 iter 权重
+models/latest_G.pth              # 训练结束权重
+training_state/<iter>.state      # 断点续训状态
+train_<实验名>.log               # 训练日志，含 loss、PSNR、SSIM、ETA
+val_images/                      # 框架预留验证图片目录
 ```
 
 4、测试
@@ -54,6 +73,20 @@ python test_LOLv1_v2_real.py -opt options/test/LOLv1.yml --checkpoint ./experime
 python test_LOLv1_v2_real.py -opt options/test/LOLv2_real.yml --checkpoint ./experiments/LOLv2_real_model/models/latest_G.pth
 
 python test_LOLv2_synthetic.py -opt options/test/LOLv2_synthetic.yml --checkpoint ./experiments/LOLv2_synthetic_model/models/latest_G.pth
+```
+
+
+
+```
+test_result/LOLv1/
+test_result/LOLv2_synthetic/
+test_result/LOLv2_real/
+
+images/input/     # 低照度输入图
+images/output/    # 模型增强结果图
+images/GT/        # 正常曝光 GT 图
+metric.csv        # PSNR、SSIM、LPIPS、Params(M)、TFLOPs(G)
+test.log          # 测试日志与指标输出
 ```
 
 
