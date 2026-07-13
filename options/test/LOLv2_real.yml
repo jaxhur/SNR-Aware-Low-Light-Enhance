@@ -1,6 +1,10 @@
 ### must be same as 
 
 name: LOLv2_real_model
+test_result_name: LOLv2_real
+train_split: Real_captured/Train
+test_split: Real_captured/Test
+complexity_input_size: [400, 608]
 suffix: ~  # add suffix to saved images
 model: video_base4_m
 distortion: sr
@@ -12,8 +16,8 @@ datasets:
   test:  # the 1st test dataset
     name: test
     mode: video_samesize_lol2
-    dataroot_GT: path_to_datasets/LOLv2/Real_captured/Test/Normal
-    dataroot_LQ: path_to_datasets/LOLv2/Real_captured/Test/Low
+    dataroot_GT: ./data/LOL-v2/Real_captured/Test/Normal
+    dataroot_LQ: ./data/LOL-v2/Real_captured/Test/Low
     train_size: [600, 400]
     cache_data: true
     N_frames: 5
@@ -34,4 +38,4 @@ network_G:
 #### path
 path:
   root: ./
-  pretrain_model_G: LOLv2_real.pth
+  pretrain_model_G: ~  # Supplied at runtime with --checkpoint.

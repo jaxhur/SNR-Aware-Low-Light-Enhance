@@ -14,8 +14,8 @@ datasets:
     interval_list: [1]
     random_reverse: false
     border_mode: false
-    dataroot_GT: path_to_datasets/LOLv1/our485/high
-    dataroot_LQ: path_to_datasets/LOLv1/our485/low
+    dataroot_GT: ./data/LOL-v1/our485/high
+    dataroot_LQ: ./data/LOL-v1/our485/low
     train_size: [600, 400]
     cache_keys: ~
     cache_data: true
@@ -31,10 +31,10 @@ datasets:
     use_rot: true
     color: RGB
   val:
-    name: REDS4
+    name: LOLv1_eval15
     mode: video_samesize_lol
-    dataroot_GT: path_to_datasets/LOLv1/our485/high
-    dataroot_LQ: path_to_datasets/LOLv1/our485/low
+    dataroot_GT: ./data/LOL-v1/eval15/high
+    dataroot_LQ: ./data/LOL-v1/eval15/low
     cache_data: true
     N_frames: 5
     padding: new_info
@@ -55,6 +55,7 @@ network_G:
 #### path
 path:
   root: ./
+  resume_state: ~  # Optional explicit state; otherwise train.py resumes the latest complete checkpoint.
   strict_load: false
 
 #### training settings: learning rate scheme, loss
@@ -74,7 +75,7 @@ train:
   pixel_weight: 1.0
   val_freq: !!float 5e3
 
-  manual.resize960x512_seed: 0
+  manual_seed: 0
 
 #### logger
 logger:

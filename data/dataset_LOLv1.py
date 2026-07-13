@@ -28,10 +28,15 @@ class VideoSameSizeDataset(data.Dataset):
         subfolders_LQ = util.glob_file_list(self.LQ_root)
         subfolders_GT = util.glob_file_list(self.GT_root)
 
-        print(len(subfolders_GT))
-        count = 0
-        for subfolder_LQ, subfolder_GT in zip(subfolders_LQ, subfolders_GT):
+        gt_paths_by_name = {osp.basename(path): path for path in subfolders_GT}
+        lq_names = {osp.basename(path) for path in subfolders_LQ}
+        if lq_names != set(gt_paths_by_name):
+            raise ValueError('LOL-v1 LQ and GT files must have identical filenames.')
+
+        # Pair images by filename rather than relying on two sorted directory listings.
+        for count, subfolder_LQ in enumerate(subfolders_LQ):
             subfolder_name = osp.basename(subfolder_LQ)
+            subfolder_GT = gt_paths_by_name[subfolder_name]
 
             img_paths_LQ = [subfolder_LQ]
             img_paths_GT = [subfolder_GT]
@@ -40,7 +45,7 @@ class VideoSameSizeDataset(data.Dataset):
             self.data_info['path_LQ'].extend(img_paths_LQ)  # list of path str of images
             self.data_info['path_GT'].extend(img_paths_GT)
             self.data_info['folder'].extend([subfolder_name] * max_idx)
-            self.data_info['idx'].append('{}/{}'.format(count, len(subfolder_LQ)))
+            self.data_info['idx'].append('{}/1'.format(count))
 
             if self.cache_data:
                 self.imgs_LQ[subfolder_name] = img_paths_LQ
@@ -76,7 +81,7 @@ class VideoSameSizeDataset(data.Dataset):
             img_LQ = rlt[0]
             img_GT = rlt[1]
 
-        elif self.opt['phase'] == 'test':
+        elif self.opt['phase'] in ['test', 'val']:
             img_LQ = util.read_img_seq(img_LQ_path)
             img_GT = util.read_img_seq(img_GT_path)
             img_LQ = img_LQ[0]

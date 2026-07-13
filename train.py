@@ -3,6 +3,7 @@ import math
 import argparse
 import random
 import logging
+import time
 
 import torch
 import torch.distributed as dist
@@ -24,6 +25,42 @@ def init_dist(backend='nccl', **kwargs):
     num_gpus = torch.cuda.device_count()
     torch.cuda.set_device(rank % num_gpus)
     dist.init_process_group(backend=backend, **kwargs)
+
+
+def format_duration(seconds):
+    """Format a non-negative duration in seconds for progress logging."""
+    seconds = max(0, int(seconds))
+    hours, remainder = divmod(seconds, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    return '{:02d}:{:02d}:{:02d}'.format(hours, minutes, seconds)
+
+
+def find_latest_resume_state(opt):
+    """Return the newest resumable state that has its matching generator weight.
+
+    A training state alone is not enough to resume because the generator weight
+    is saved separately. Invalid or incomplete checkpoint pairs are ignored.
+    """
+    state_dir = opt['path']['training_state']
+    model_dir = opt['path']['models']
+    if not os.path.isdir(state_dir):
+        return None
+
+    candidates = []
+    for filename in os.listdir(state_dir):
+        if not filename.endswith('.state'):
+            continue
+        iteration = os.path.splitext(filename)[0]
+        if not iteration.isdigit():
+            continue
+        model_path = os.path.join(model_dir, '{}_G.pth'.format(iteration))
+        state_path = os.path.join(state_dir, filename)
+        if os.path.isfile(model_path):
+            candidates.append((int(iteration), state_path))
+
+    if not candidates:
+        return None
+    return max(candidates, key=lambda item: item[0])[1]
 
 
 def main():
@@ -49,6 +86,12 @@ def main():
         rank = torch.distributed.get_rank()
 
     #### loading resume state if exists
+    if not opt['path'].get('resume_state', None):
+        auto_resume_state = find_latest_resume_state(opt)
+        if auto_resume_state is not None:
+            opt['path']['resume_state'] = auto_resume_state
+            if rank <= 0:
+                print('Automatically resuming from {}'.format(auto_resume_state))
     if opt['path'].get('resume_state', None):
         # distributed resuming: all load into default GPU
         device_id = torch.cuda.current_device()
@@ -148,6 +191,9 @@ def main():
         current_step = 0
         start_epoch = 0
 
+    start_step = current_step
+    training_start_time = time.time()
+
     #### training
     logger.info('Start training from epoch: {:d}, iter: {:d}'.format(start_epoch, current_step))
     for epoch in range(start_epoch, total_epochs + 1):
@@ -166,6 +212,10 @@ def main():
 
             #### log
             if current_step % opt['logger']['print_freq'] == 0:
+                completed_steps = max(1, current_step - start_step)
+                elapsed_seconds = time.time() - training_start_time
+                average_step_seconds = elapsed_seconds / completed_steps
+                eta_seconds = average_step_seconds * (total_iters - current_step)
                 logs = model.get_current_log()
                 message = '[epoch:{:3d}, iter:{:8,d}, lr:('.format(epoch, current_step)
                 for v in model.get_current_learning_rate():
@@ -177,6 +227,8 @@ def main():
                     if opt['use_tb_logger'] and 'debug' not in opt['name']:
                         if rank <= 0:
                             tb_logger.add_scalar(k, v, current_step)
+                message += 'elapsed: {} eta: {} '.format(
+                    format_duration(elapsed_seconds), format_duration(eta_seconds))
                 if rank <= 0:
                     logger.info(message)
 
@@ -220,73 +272,54 @@ def main():
                 else:  # video restoration validation
                     if opt['dist']:
                         # multi-GPU testing
-                        psnr_rlt = {}  # with border and center frames
                         if rank == 0:
                             pbar = util.ProgressBar(len(val_set))
-
-                        random_index = random.randint(0, len(val_set)-1)
+                        metric_sums = torch.zeros(3, dtype=torch.float64, device='cuda')
                         for idx in range(rank, len(val_set), world_size):
-
-                            if not(idx == random_index):
-                                continue
-
                             val_data = val_set[idx]
                             val_data['LQs'].unsqueeze_(0)
                             val_data['GT'].unsqueeze_(0)
                             folder = val_data['folder']
-                            idx_d, max_idx = val_data['idx'].split('/')
-                            idx_d, max_idx = int(idx_d), int(max_idx)
-                            if psnr_rlt.get(folder, None) is None:
-                                psnr_rlt[folder] = torch.zeros(max_idx, dtype=torch.float32,
-                                                               device='cuda')
-                            # tmp = torch.zeros(max_idx, dtype=torch.float32, device='cuda')
                             model.feed_data(val_data)
                             model.test()
                             visuals = model.get_current_visuals()
-                            sou_img = util.tensor2img(visuals['LQ'])
                             rlt_img = util.tensor2img(visuals['rlt'])  # uint8
-                            rlt_img2 = util.tensor2img(visuals['rlt2'])  # uint8
                             gt_img = util.tensor2img(visuals['GT'])  # uint8
-                            ill_img = util.tensor2img(visuals['ill'])
-                            rlt_img3 = util.tensor2img(visuals['rlt3'])
+                            metric_sums[0] += util.calculate_psnr(rlt_img, gt_img)
+                            metric_sums[1] += util.calculate_ssim(rlt_img, gt_img)
+                            metric_sums[2] += 1
+                            if rank == 0:
+                                pbar.update('Test {}'.format(folder))
 
-                            save_img = np.concatenate([sou_img, rlt_img, ill_img, gt_img, rlt_img3, rlt_img2], axis=0)
-                            im_path = os.path.join(opt['path']['val_images'], '%06d.png' % current_step)
-                            cv2.imwrite(im_path, save_img.astype(np.uint8))
-
-                            # calculate PSNR
-                            psnr_rlt[folder][idx_d] = util.calculate_psnr(rlt_img, gt_img)
-                        # # collect data
-                        for _, v in psnr_rlt.items():
-                            dist.reduce(v, 0)
+                        # Aggregate full-validation sums from every process before averaging.
+                        dist.reduce(metric_sums, 0)
                         dist.barrier()
 
                         if rank == 0:
-                            psnr_rlt_avg = {}
-                            psnr_total_avg = 0.
-                            for k, v in psnr_rlt.items():
-                                psnr_rlt_avg[k] = torch.mean(v).cpu().item()
-                                psnr_total_avg += psnr_rlt_avg[k]
-                            psnr_total_avg /= len(psnr_rlt)
-                            log_s = '# Validation # PSNR: {:.4e}:'.format(psnr_total_avg)
-                            for k, v in psnr_rlt_avg.items():
-                                log_s += ' {}: {:.4e}'.format(k, v)
-                            logger.info(log_s)
+                            psnr_total_avg = (metric_sums[0] / metric_sums[2]).item()
+                            ssim_total_avg = (metric_sums[1] / metric_sums[2]).item()
+                            logger.info('# Validation # PSNR: {:.4e}'.format(psnr_total_avg))
+                            logger.info('# Validation # SSIM: {:.4e}'.format(ssim_total_avg))
                             if opt['use_tb_logger'] and 'debug' not in opt['name']:
                                 tb_logger.add_scalar('psnr_avg', psnr_total_avg, current_step)
-                                for k, v in psnr_rlt_avg.items():
-                                    tb_logger.add_scalar(k, v, current_step)
+                                tb_logger.add_scalar('ssim_avg', ssim_total_avg, current_step)
                     else:
                         pbar = util.ProgressBar(len(val_loader))
                         psnr_rlt = {}  # with border and center frames
+                        ssim_rlt = {}  # with border and center frames
                         psnr_rlt_avg = {}
+                        ssim_rlt_avg = {}
                         psnr_total_avg = 0.
+                        ssim_total_avg = 0.
                         for val_data in val_loader:
                             folder = val_data['folder'][0]
-                            idx_d = val_data['idx'].item()
+                            # Default DataLoader collation keeps string metadata in a list.
+                            idx_d = val_data['idx'][0]
                             # border = val_data['border'].item()
                             if psnr_rlt.get(folder, None) is None:
                                 psnr_rlt[folder] = []
+                            if ssim_rlt.get(folder, None) is None:
+                                ssim_rlt[folder] = []
 
                             model.feed_data(val_data)
                             model.test()
@@ -296,20 +329,23 @@ def main():
 
                             # calculate PSNR
                             psnr = util.calculate_psnr(rlt_img, gt_img)
+                            ssim = util.calculate_ssim(rlt_img, gt_img)
                             psnr_rlt[folder].append(psnr)
+                            ssim_rlt[folder].append(ssim)
                             pbar.update('Test {} - {}'.format(folder, idx_d))
                         for k, v in psnr_rlt.items():
                             psnr_rlt_avg[k] = sum(v) / len(v)
                             psnr_total_avg += psnr_rlt_avg[k]
+                        for k, v in ssim_rlt.items():
+                            ssim_rlt_avg[k] = sum(v) / len(v)
+                            ssim_total_avg += ssim_rlt_avg[k]
                         psnr_total_avg /= len(psnr_rlt)
-                        log_s = '# Validation # PSNR: {:.4e}:'.format(psnr_total_avg)
-                        for k, v in psnr_rlt_avg.items():
-                            log_s += ' {}: {:.4e}'.format(k, v)
-                        logger.info(log_s)
+                        ssim_total_avg /= len(ssim_rlt)
+                        logger.info('# Validation # PSNR: {:.4e}'.format(psnr_total_avg))
+                        logger.info('# Validation # SSIM: {:.4e}'.format(ssim_total_avg))
                         if opt['use_tb_logger'] and 'debug' not in opt['name']:
                             tb_logger.add_scalar('psnr_avg', psnr_total_avg, current_step)
-                            for k, v in psnr_rlt_avg.items():
-                                tb_logger.add_scalar(k, v, current_step)
+                            tb_logger.add_scalar('ssim_avg', ssim_total_avg, current_step)
 
             #### save models and training states
             if current_step % opt['logger']['save_checkpoint_freq'] == 0:

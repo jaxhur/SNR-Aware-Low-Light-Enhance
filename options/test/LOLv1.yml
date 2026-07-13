@@ -1,6 +1,10 @@
 ### must be same as 
 
 name: LOLv1_model
+test_result_name: LOLv1
+train_split: our485
+test_split: eval15
+complexity_input_size: [400, 608]
 suffix: ~  # add suffix to saved images
 model: video_base4_m
 distortion: sr
@@ -12,8 +16,8 @@ datasets:
   test:  # the 1st test dataset
     name: test
     mode: video_samesize_lol
-    dataroot_GT: path_to_datasets/LOLv1/eval15/high
-    dataroot_LQ: path_to_datasets/LOLv1/eval15/low
+    dataroot_GT: ./data/LOL-v1/eval15/high
+    dataroot_LQ: ./data/LOL-v1/eval15/low
     train_size: [600, 400]
     cache_data: true
     N_frames: 5
@@ -34,4 +38,4 @@ network_G:
 #### path
 path:
   root: ./
-  pretrain_model_G: LOLv1.pth
+  pretrain_model_G: ~  # Supplied at runtime with --checkpoint.

@@ -5,3 +5,5 @@ numpy==1.18.1
 imageio==2.8.0
 opencv-python==4.2.0.32
 tensorboardX
+lpips==0.1.4
+thop==0.1.1.post2209072238

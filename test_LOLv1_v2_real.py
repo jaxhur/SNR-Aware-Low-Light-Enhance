@@ -22,20 +22,26 @@ import utils.util as util
 from data.util import bgr2ycbcr
 from data import create_dataset, create_dataloader
 from models import create_model
+from utils.metrics import LPIPSMetric, calculate_model_complexity, write_metric_csv
 
 import time
 
 #### options
 parser = argparse.ArgumentParser()
 parser.add_argument('-opt', type=str, required=True, help='Path to options YMAL file.')
-opt = option.parse(parser.parse_args().opt, is_train=False)
+parser.add_argument('--checkpoint', type=str, required=True,
+                    help='Generator checkpoint path used for evaluation.')
+args = parser.parse_args()
+opt = option.parse(args.opt, is_train=False)
+opt['path']['pretrain_model_G'] = osp.expanduser(args.checkpoint)
 opt = option.dict_to_nonedict(opt)
 
 
 def main():
     save_imgs = True
     model = create_model(opt)
-    save_folder = '/mnt/proj3/xgxu/SNR-Low-Light-Enhance/results/{}'.format(opt['name'])
+    result_name = opt['test_result_name'] or opt['name']
+    save_folder = osp.join(opt['path']['root'], 'test_result', result_name)
     GT_folder = osp.join(save_folder, 'images/GT')
     output_folder = osp.join(save_folder, 'images/output')
     input_folder = osp.join(save_folder, 'images/input')
@@ -48,6 +54,10 @@ def main():
 
     util.setup_logger('base', save_folder, 'test', level=logging.INFO, screen=True, tofile=True)
     logger = logging.getLogger('base')
+    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    lpips_metric = LPIPSMetric(device)
+    params_m, tflops_g, complexity_note = calculate_model_complexity(
+        model.netG, opt['complexity_input_size'])
 
 
     for phase, dataset_opt in opt['datasets'].items():
@@ -62,6 +72,7 @@ def main():
         ssim_rlt = {}  # with border and center frames
         ssim_rlt_avg = {}
         ssim_total_avg = 0.
+        lpips_scores = []
 
         for val_data in val_loader:
             folder = val_data['folder'][0]
@@ -78,28 +89,21 @@ def main():
             rlt_img = util.tensor2img(visuals['rlt'])  # uint8
             gt_img = util.tensor2img(visuals['GT'])  # uint8
 
-            mid_ix = dataset_opt['N_frames'] // 2
-            input_img = util.tensor2img(visuals['LQ'][mid_ix])
+            input_img = util.tensor2img(visuals['LQ'])
             if save_imgs:
-                try:
-                    tag = '{}.{}'.format(val_data['folder'], idx_d[0].replace('/', '-'))
-                    print(osp.join(output_folder, '{}.png'.format(tag)))
-                    cv2.imwrite(osp.join(output_folder, '{}.png'.format(tag)), rlt_img)
-                    cv2.imwrite(osp.join(GT_folder, '{}.png'.format(tag)), gt_img)
-
-                    cv2.imwrite(osp.join(input_folder, '{}.png'.format(tag)), input_img)
-
-                except Exception as e:
-                    print(e)
-                    import ipdb; ipdb.set_trace()
+                # Keep the original filename so low, output, and GT images are easy to compare.
+                tag = osp.splitext(folder)[0]
+                cv2.imwrite(osp.join(output_folder, '{}.png'.format(tag)), rlt_img)
+                cv2.imwrite(osp.join(GT_folder, '{}.png'.format(tag)), gt_img)
+                cv2.imwrite(osp.join(input_folder, '{}.png'.format(tag)), input_img)
 
             # calculate PSNR
             psnr = util.calculate_psnr(rlt_img, gt_img)
             psnr_rlt[folder].append(psnr)
 
-            ## ssim = util.calculate_ssim(rlt_img, gt_img)
-            ssim = 0
+            ssim = util.calculate_ssim(rlt_img, gt_img)
             ssim_rlt[folder].append(ssim)
+            lpips_scores.append(lpips_metric(visuals['rlt'], visuals['GT']))
 
             pbar.update('Test {} - {}'.format(folder, idx_d))
         for k, v in psnr_rlt.items():
@@ -137,6 +141,30 @@ def main():
             ssim_count += len(v)
         ssim_all = ssim_all * 1.0 / ssim_count
         print(ssim_all)
+
+        lpips_all = sum(lpips_scores) / len(lpips_scores)
+        metric_path = osp.join(save_folder, 'metric.csv')
+        write_metric_csv(metric_path, {
+            'dataset': result_name,
+            'train_split': opt['train_split'],
+            'test_split': opt['test_split'],
+            'psnr': '{:.6f}'.format(psnr_all),
+            'ssim': '{:.6f}'.format(ssim_all),
+            'lpips': '{:.6f}'.format(lpips_all),
+            'params_m': '{:.6f}'.format(params_m),
+            'tflops_g': '{:.6f}'.format(tflops_g),
+            'input_size': '1x3x{}x{}'.format(*opt['complexity_input_size']),
+            'checkpoint': opt['path']['pretrain_model_G'] or '',
+            'enhanced_images': output_folder,
+            'metric_source': 'project_eval',
+            'complexity_tool': 'thop',
+            'complexity_note': complexity_note
+        })
+        logger.info('# Evaluation # PSNR: {:.6f}, SSIM: {:.6f}, LPIPS: {:.6f}'.format(
+            psnr_all, ssim_all, lpips_all))
+        logger.info('# Complexity # Params(M): {:.6f}, TFLOPs(G): {:.6f}'.format(
+            params_m, tflops_g))
+        logger.info('Saved metrics to {}'.format(metric_path))
 
 
 if __name__ == '__main__':

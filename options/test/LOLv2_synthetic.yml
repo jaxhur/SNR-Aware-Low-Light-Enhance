@@ -1,6 +1,10 @@
 ### must be same as 
 
 name: LOLv2_synthetic_model
+test_result_name: LOLv2_synthetic
+train_split: Synthetic/Train
+test_split: Synthetic/Test
+complexity_input_size: [384, 384]
 suffix: ~  # add suffix to saved images
 model: video_base4_m
 distortion: sr
@@ -12,8 +16,8 @@ datasets:
   test:  # the 1st test dataset
     name: test
     mode: video_samesize_lol3
-    dataroot_GT: path_to_datasets/LOLv2/Synthetic/Test/Normal
-    dataroot_LQ: path_to_datasets/LOLv2/Synthetic/Test/Low
+    dataroot_GT: ./data/LOL-v2/Synthetic/Test/Normal
+    dataroot_LQ: ./data/LOL-v2/Synthetic/Test/Low
     train_size: [384, 384]
     cache_data: true
     N_frames: 5
@@ -35,4 +39,4 @@ network_G:
 #### path
 path:
   root: ./
-  pretrain_model_G: LOLv2_synthetic.pth
+  pretrain_model_G: ~  # Supplied at runtime with --checkpoint.
