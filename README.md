@@ -5,10 +5,18 @@
 ```
 conda create -n snr_llie python=3.6 -y
 conda activate snr_llie
+
+git clone https://github.com/jaxhur/SNR-Aware-Low-Light-Enhance.git
+cd ./SNR-Aware-Low-Light-Enhance
 pip install -r requirements.txt
 
 pip install -U gdown
 apt install -y unzip
+
+# 
+apt-get update
+apt-get install -y libsm6 libxext6 libxrender1 libgl1 libglib2.0-0
+python -c "import cv2; print(cv2.__version__)"
 ```
 
 2、下载数据：
@@ -25,6 +33,8 @@ gdown "https://drive.google.com/uc?id=1L0UnJg6gZ4Eb7It2EuNxP0L3lQNmKMaP"
 # 
 unzip LOL-v1.zip -d LOL-v1
 unzip LOL-v2-renamed.zip -d LOL-v2
+
+rm LOL-v1.zip LOL-v2-renamed.zip
 
 data/LOL-v1/our485/low
 data/LOL-v1/our485/high

@@ -118,7 +118,12 @@ def main():
         if opt['use_tb_logger'] and 'debug' not in opt['name']:
             version = float(torch.__version__[0:3])
             if version >= 1.1:  # PyTorch 1.1
-                from torch.utils.tensorboard import SummaryWriter
+                try:
+                    from torch.utils.tensorboard import SummaryWriter
+                except ImportError:
+                    # Older environments may have PyTorch but not TensorBoard itself installed.
+                    logger.info('TensorBoard is unavailable; using [tensorboardX] instead.')
+                    from tensorboardX import SummaryWriter
             else:
                 logger.info(
                     'You are using PyTorch {}. Tensorboard will use [tensorboardX]'.format(version))
