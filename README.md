@@ -2,6 +2,8 @@
 
 1、创建环境
 
+原始（仅作记录，不能搭配当前 `requirements.txt` 执行）：
+
 ```
 conda create -n snr_llie python=3.6 -y
 conda activate snr_llie
@@ -10,7 +12,7 @@ git clone https://github.com/jaxhur/SNR-Aware-Low-Light-Enhance.git
 cd ./SNR-Aware-Low-Light-Enhance
 pip install -r requirements.txt
 
-pip install -U gdown
+pip install gdown tensorboardX
 apt install -y unzip
 
 # 
@@ -18,6 +20,32 @@ apt-get update
 apt-get install -y libsm6 libxext6 libxrender1 libgl1 libglib2.0-0
 python -c "import cv2; print(cv2.__version__)"
 ```
+
+> PyTorch `1.2.0` 使用的是很旧的 CUDA 10 系列；若服务器是 RTX 40/50 系、A100/H100 等新 GPU，兼容性风险很高。RTX 4080 SUPER 的算力 `sm_89` 与 PyTorch 1.2.0 自带 CUDA 10.0 不兼容。只能使用20系列显卡，不能使用30\40\50系列😅；让ai升级一下
+>
+>
+
+新的
+
+```bash
+# 新环境必须使用 Python 3.10；不要在原 Python 3.6 环境内直接升级。
+conda create -n snr_llie_4080 python=3.10 -y
+conda activate snr_llie_4080
+
+git clone https://github.com/jaxhur/SNR-Aware-Low-Light-Enhance.git
+cd ./SNR-Aware-Low-Light-Enhance
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+
+# 仅用于下载数据；OpenCV 已使用 headless 版本，不再需要 libSM/libGL 系统库。
+pip install gdown
+apt-get update && apt-get install -y unzip
+
+# 必须先通过此检查，再启动训练；预期显示 RTX 4080 SUPER 和 cuda:0。
+python -c "import torch; x=torch.zeros(1, device='cuda'); print(torch.__version__, torch.version.cuda, torch.cuda.get_device_name(0), x.device)"
+```
+
+> 新版 `requirements.txt` 使用 PyTorch `2.2.2+cu121` 与 torchvision `0.17.2+cu121`，可在 RTX 4080 SUPER 上运行；只需要宿主机 NVIDIA 驱动支持 CUDA 12.1，不需要另装系统 CUDA Toolkit。
 
 2、下载数据：
 
@@ -57,9 +85,11 @@ data/LOL-v2/Real_captured/Test/Normal
 - 默认均为 600,000 iter、128×128 patch、Adam、初始学习率 `4e-4`，并每 5,000 iter 保存模型
 
 ```
-python train.py -opt options/train/LOLv1.yml --launcher none
-python train.py -opt options/train/LOLv2_synthetic.yml --launcher none
-python train.py -opt options/train/LOLv2_real.yml --launcher none
+cd ../
+# 单卡训练：指定容器内可见的第 0 张 GPU。
+CUDA_VISIBLE_DEVICES=0 python train.py -opt options/train/LOLv1.yml --launcher none
+CUDA_VISIBLE_DEVICES=0 python train.py -opt options/train/LOLv2_synthetic.yml --launcher none
+CUDA_VISIBLE_DEVICES=0 python train.py -opt options/train/LOLv2_real.yml --launcher none
 ```
 
 权重在
@@ -78,11 +108,11 @@ val_images/                      # 框架预留验证图片目录
 4、测试
 
 ```
-python test_LOLv1_v2_real.py -opt options/test/LOLv1.yml --checkpoint ./experiments/LOLv1_model/models/latest_G.pth
+CUDA_VISIBLE_DEVICES=0 python test_LOLv1_v2_real.py -opt options/test/LOLv1.yml --checkpoint ./experiments/LOLv1_model/models/latest_G.pth
 
-python test_LOLv1_v2_real.py -opt options/test/LOLv2_real.yml --checkpoint ./experiments/LOLv2_real_model/models/latest_G.pth
+CUDA_VISIBLE_DEVICES=0 python test_LOLv1_v2_real.py -opt options/test/LOLv2_real.yml --checkpoint ./experiments/LOLv2_real_model/models/latest_G.pth
 
-python test_LOLv2_synthetic.py -opt options/test/LOLv2_synthetic.yml --checkpoint ./experiments/LOLv2_synthetic_model/models/latest_G.pth
+CUDA_VISIBLE_DEVICES=0 python test_LOLv2_synthetic.py -opt options/test/LOLv2_synthetic.yml --checkpoint ./experiments/LOLv2_synthetic_model/models/latest_G.pth
 ```
 
 

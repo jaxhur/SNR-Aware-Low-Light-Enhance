@@ -60,7 +60,9 @@ class low_light_transformer(nn.Module):
         ys = np.linspace(-1, 1, fea.size(2) // 4)
         xs = np.meshgrid(xs, ys)
         xs = np.stack(xs, 2)
-        xs = torch.Tensor(xs).unsqueeze(0).repeat(fea.size(0), 1, 1, 1).cuda()
+        # Keep coordinate tokens on the feature device instead of assuming the default CUDA device.
+        xs = torch.from_numpy(xs).to(device=fea.device, dtype=fea.dtype)
+        xs = xs.unsqueeze(0).repeat(fea.size(0), 1, 1, 1)
         xs = xs.view(fea.size(0), -1, 2)
 
         height = fea.shape[2]
